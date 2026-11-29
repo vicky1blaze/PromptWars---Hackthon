@@ -19,7 +19,7 @@ export function loadEnv(overrides = {}) {
   const rawCors = source.CORS_ORIGIN || 'http://localhost:5173';
   const corsOrigins = rawCors
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   const hasFirestoreConfig = Boolean(

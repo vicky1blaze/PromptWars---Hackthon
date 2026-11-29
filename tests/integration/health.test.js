@@ -23,4 +23,33 @@ describe('Foundation Health & Error Conventions', () => {
     expect(res.body.success).toBe(false);
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
+
+  it('permits configured CORS origin and same-host origin, while blocking unknown cross-origin requests', async () => {
+    const prodEnv = loadEnv({
+      NODE_ENV: 'test',
+      CORS_ORIGIN: 'https://shopsense.blazebots.co.in/'
+    });
+    const prodApp = createApp({ env: prodEnv });
+
+    const allowed = await request(prodApp)
+      .get('/api/health')
+      .set('Origin', 'https://shopsense.blazebots.co.in');
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers['access-control-allow-origin']).toBe(
+      'https://shopsense.blazebots.co.in'
+    );
+
+    const sameHost = await request(prodApp)
+      .get('/api/health')
+      .set('Host', 'shopsense.blazebots.co.in')
+      .set('Origin', 'https://shopsense.blazebots.co.in');
+    expect(sameHost.status).toBe(200);
+
+    const blocked = await request(prodApp)
+      .get('/api/health')
+      .set('Host', 'shopsense.blazebots.co.in')
+      .set('Origin', 'https://untrusted.example.com');
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error.code).toBe('CORS_FORBIDDEN');
+  });
 });

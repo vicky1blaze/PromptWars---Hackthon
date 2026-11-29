@@ -44,15 +44,28 @@ export function createApp(options = {}) {
   });
 
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin) return callback(null, true);
-        if (env.corsOrigins.includes(origin)) return callback(null, true);
-        return callback(new AppError(403, 'CORS_FORBIDDEN', 'Origin not permitted by CORS policy.'));
-      },
-      credentials: false,
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'X-Request-Id']
+    cors((req, callback) => {
+      const originHeader = req.headers.origin;
+      if (!originHeader) {
+        return callback(null, { origin: false });
+      }
+
+      const normalizedOrigin = originHeader.replace(/\/+$/, '');
+      const host = req.headers.host;
+      const isSameHost =
+        Boolean(host) &&
+        (normalizedOrigin === `https://${host}` || normalizedOrigin === `http://${host}`);
+
+      if (isSameHost || env.corsOrigins.includes(normalizedOrigin)) {
+        return callback(null, {
+          origin: true,
+          credentials: false,
+          methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+          allowedHeaders: ['Content-Type', 'X-Request-Id']
+        });
+      }
+
+      return callback(new AppError(403, 'CORS_FORBIDDEN', 'Origin not permitted by CORS policy.'));
     })
   );
 
