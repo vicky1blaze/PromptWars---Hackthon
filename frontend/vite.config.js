@@ -15,6 +15,14 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          charts: ['recharts'],
+          react: ['react', 'react-dom']
+        }
+      }
+    }
   }
 });

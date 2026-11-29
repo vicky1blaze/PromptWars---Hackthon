@@ -19,10 +19,7 @@ export async function apiRequest(path, options = {}) {
 
   let response;
   try {
-    response = await fetch(url, {
-      ...options,
-      headers
-    });
+    response = await fetch(url, { ...options, headers });
   } catch {
     throw new ApiClientError(
       'Unable to reach the ShopSense server. Please check that the backend is running.',
@@ -52,8 +49,59 @@ export async function apiRequest(path, options = {}) {
   return payload;
 }
 
-export const healthApi = {
-  check() {
-    return apiRequest('/api/health');
+function buildQuery(params = {}) {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      qs.set(key, String(value));
+    }
   }
+  const str = qs.toString();
+  return str ? `?${str}` : '';
+}
+
+export const shopsenseApi = {
+  health: () => apiRequest('/api/health'),
+  getDashboard: () => apiRequest('/api/dashboard'),
+  getSettings: () => apiRequest('/api/settings'),
+  updateSettings: (body) =>
+    apiRequest('/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  listProducts: (params) => apiRequest(`/api/products${buildQuery(params)}`),
+  getProductDetail: (id) => apiRequest(`/api/products/${encodeURIComponent(id)}`),
+  createProduct: (body) =>
+    apiRequest('/api/products', { method: 'POST', body: JSON.stringify(body) }),
+  updateProduct: (id, body) =>
+    apiRequest(`/api/products/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body)
+    }),
+  receiveBatch: (productId, body) =>
+    apiRequest(`/api/products/${encodeURIComponent(productId)}/batches`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  listSales: (params) => apiRequest(`/api/sales${buildQuery(params)}`),
+  recordSale: (body) =>
+    apiRequest('/api/sales', { method: 'POST', body: JSON.stringify(body) }),
+  listMovements: (params) => apiRequest(`/api/stock-movements${buildQuery(params)}`),
+  recordAdjustment: (body) =>
+    apiRequest('/api/stock-movements/adjustments', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  listAlerts: (params) => apiRequest(`/api/alerts${buildQuery(params)}`),
+  updateAlertStatus: (id, body) =>
+    apiRequest(`/api/alerts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body)
+    }),
+  recalculateIntelligence: () =>
+    apiRequest('/api/intelligence/recalculate', { method: 'POST' }),
+  generatePromotion: (body) =>
+    apiRequest('/api/promotions/generate', { method: 'POST', body: JSON.stringify(body) }),
+  savePromotion: (body) =>
+    apiRequest('/api/promotions', { method: 'POST', body: JSON.stringify(body) }),
+  listPromotions: (params) => apiRequest(`/api/promotions${buildQuery(params)}`),
+  resetDemo: () =>
+    apiRequest('/api/demo/reset', { method: 'POST', body: JSON.stringify({ confirm: true }) })
 };
