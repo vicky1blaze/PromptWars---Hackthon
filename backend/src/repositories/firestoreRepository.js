@@ -1,12 +1,21 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { buildDemoDataset, DEMO_SHOP_ID } from '../services/demoSeedService.js';
+import {
+  buildSaleRecordAndMovements,
+  computeAdjustmentTransition
+} from '../services/inventoryLedgerHelpers.js';
 import { AppError } from '../utils/errors.js';
 
 function initFirestoreDb(env) {
   if (getApps().length === 0) {
     if (env.firebaseServiceAccountJson) {
-      const parsed = JSON.parse(env.firebaseServiceAccountJson);
+      let parsed;
+      try {
+        parsed = JSON.parse(env.firebaseServiceAccountJson);
+      } catch {
+        throw new Error('Invalid FIREBASE_SERVICE_ACCOUNT_JSON configuration.');
+      }
       initializeApp({ credential: cert(parsed) });
     } else if (env.firebaseProjectId && env.firebaseProjectId !== 'your-firebase-project-id') {
       initializeApp({ projectId: env.firebaseProjectId });
@@ -200,44 +209,15 @@ export class FirestoreRepository {
 
       const plan = buildPlan({ shop: shopSnap.data(), productsById, batchesByProductId });
       const nowIso = new Date().toISOString();
-
-      const saleLines = plan.allocatedLines.map((line, idx) => ({
-        lineId: `${saleId}-line-${idx + 1}`,
-        saleId,
-        productId: line.productId,
-        quantity: line.quantity,
-        unitSellingPricePaise: line.unitSellingPricePaise,
-        allocatedBatches: line.allocatedBatches
-      }));
-
-      const sale = {
-        saleId,
+      const { sale, movements } = buildSaleRecordAndMovements({
         shopId,
+        saleId,
         soldAt,
-        totalPaise: plan.totalPaise,
-        status: 'COMPLETED',
         source,
         notes,
-        lines: saleLines,
-        createdAt: nowIso
-      };
-
-      const movements = [];
-      for (const line of saleLines) {
-        for (const alloc of line.allocatedBatches) {
-          movements.push({
-            movementId: `mov-${saleId}-${line.lineId}-${alloc.batchId}`,
-            shopId,
-            productId: line.productId,
-            batchId: alloc.batchId,
-            type: 'SALE',
-            quantityDelta: -alloc.quantity,
-            occurredAt: soldAt,
-            reason: notes ? `Sale: ${notes}` : `Sale (${saleId})`,
-            referenceId: saleId
-          });
-        }
-      }
+        plan,
+        nowIso
+      });
 
       for (const [batchId, newRemainingQty] of plan.batchUpdates.entries()) {
         tx.update(batchRefsById.get(batchId), {
@@ -288,37 +268,17 @@ export class FirestoreRepository {
         targetRef = sorted[0].ref;
       }
 
-      const nextQty = Number((Number(targetBatch.remainingQty) + quantityDelta).toFixed(3));
-      if (nextQty < 0) {
-        throw new AppError(
-          409,
-          'NEGATIVE_BATCH_QUANTITY',
-          `Adjustment would result in negative quantity (${nextQty}) for batch ${targetBatch.lotCode || targetBatch.batchId}.`
-        );
-      }
-
-      const nextStatus =
-        type === 'EXPIRED_DISPOSAL' && nextQty === 0 ? 'DISPOSED' : targetBatch.status;
-
-      const nowIso = new Date().toISOString();
-      const updatedBatch = {
-        ...targetBatch,
-        remainingQty: nextQty,
-        status: nextStatus,
-        updatedAt: nowIso
-      };
-
-      const movement = {
-        movementId,
+      const { updatedBatch, movement } = computeAdjustmentTransition({
         shopId,
+        movementId,
         productId,
-        batchId: targetBatch.batchId,
+        targetBatch,
         type,
         quantityDelta,
-        occurredAt,
         reason,
-        referenceId: targetBatch.batchId
-      };
+        occurredAt,
+        nowIso: new Date().toISOString()
+      });
 
       tx.set(targetRef, updatedBatch);
       tx.set(this._col(shopId, 'stockMovements').doc(movementId), movement);

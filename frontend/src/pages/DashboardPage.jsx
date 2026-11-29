@@ -130,6 +130,28 @@ export function DashboardPage({
         </div>
       </section>
 
+      <section
+        aria-label="ShopSense core workflow"
+        className="grid grid-cols-1 gap-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 text-xs text-slate-800 sm:grid-cols-4"
+      >
+        <div>
+          <strong className="text-teal-900">1. Track Stock &amp; Batches</strong>
+          <p className="text-slate-700">Batch expiry &amp; FEFO ledger</p>
+        </div>
+        <div>
+          <strong className="text-teal-900">2. Deterministic Triage</strong>
+          <p className="text-slate-700">Expiry, dead stock &amp; stockouts</p>
+        </div>
+        <div>
+          <strong className="text-teal-900">3. Explainable Evidence</strong>
+          <p className="text-slate-700">Inspect dates, velocity &amp; rules</p>
+        </div>
+        <div>
+          <strong className="text-teal-900">4. Multilingual Promo</strong>
+          <p className="text-slate-700">Merchant-approved local sharing</p>
+        </div>
+      </section>
+
       <section aria-label="Inventory key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {kpiCards.map((card) => (
           <div

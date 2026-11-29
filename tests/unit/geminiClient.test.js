@@ -77,4 +77,79 @@ describe('GeminiClient Response Parsing & Error Handling', () => {
       client.generatePromotionJson({ requestedLanguage: 'Hindi' })
     ).rejects.toMatchObject({ category: 'MALFORMED_OUTPUT' });
   });
+
+  it('classifies 429 rate limits, 4xx provider errors, empty responses, and recovers on 5xx retry', async () => {
+    const rateLimitClient = new GeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash',
+      fetchImpl: async () => ({ ok: false, status: 429 })
+    });
+    await expect(
+      rateLimitClient.generatePromotionJson({ requestedLanguage: 'English' })
+    ).rejects.toMatchObject({ category: 'RATE_LIMITED' });
+
+    const badReqClient = new GeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash',
+      fetchImpl: async () => ({ ok: false, status: 400 })
+    });
+    await expect(
+      badReqClient.generatePromotionJson({ requestedLanguage: 'English' })
+    ).rejects.toMatchObject({ category: 'PROVIDER_ERROR' });
+
+    const emptyClient = new GeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash',
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return { candidates: [{ finishReason: 'STOP', content: { parts: [] } }] };
+        }
+      })
+    });
+    await expect(
+      emptyClient.generatePromotionJson({ requestedLanguage: 'English' })
+    ).rejects.toMatchObject({ category: 'EMPTY_RESPONSE' });
+
+    let attempts = 0;
+    const retryRecoverClient = new GeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash',
+      fetchImpl: async () => {
+        attempts += 1;
+        if (attempts === 1) return { ok: false, status: 503 };
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: { parts: [{ text: '{"language":"English"}' }] }
+                }
+              ]
+            };
+          }
+        };
+      }
+    });
+    const recovered = await retryRecoverClient.generatePromotionJson({ requestedLanguage: 'English' });
+    expect(attempts).toBe(2);
+    expect(recovered.language).toBe('English');
+
+    const abortClient = new GeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash',
+      fetchImpl: async () => {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+    });
+    await expect(
+      abortClient.generatePromotionJson({ requestedLanguage: 'English' })
+    ).rejects.toMatchObject({ category: 'TIMEOUT' });
+  });
 });

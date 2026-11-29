@@ -1,15 +1,27 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(', ');
 
 /**
- * Accessible modal dialog supporting Escape close and focus restoration.
+ * Accessible modal dialog with unique heading ID, Escape close,
+ * Tab/Shift+Tab focus trapping, and focus restoration on close.
  */
 export function ModalDialog({ isOpen, onClose, title, children, maxWidthClass = 'max-w-2xl' }) {
+  const titleId = useId();
   const panelRef = useRef(null);
   const previousFocusRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     previousFocusRef.current = document.activeElement;
+
     const focusTimer = setTimeout(() => {
       panelRef.current?.focus();
     }, 0);
@@ -18,6 +30,24 @@ export function ModalDialog({ isOpen, onClose, title, children, maxWidthClass = 
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusables = Array.from(panelRef.current.querySelectorAll(FOCUSABLE_SELECTOR));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     }
 
@@ -44,12 +74,12 @@ export function ModalDialog({ isOpen, onClose, title, children, maxWidthClass = 
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="modal-dialog-title"
+        aria-labelledby={titleId}
         tabIndex={-1}
         className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
-          <h2 id="modal-dialog-title" className="text-lg font-bold text-slate-900">
+          <h2 id={titleId} className="text-lg font-bold text-slate-900">
             {title}
           </h2>
           <button

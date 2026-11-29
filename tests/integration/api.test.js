@@ -270,4 +270,112 @@ describe('ShopSense Backend API Integration Workflows', () => {
     const listAfter = await request(app).get('/api/products');
     expect(listAfter.body.data.pagination.total).toBe(18);
   });
+
+  it('enforces security headers, payload size limit, product filters, and cumulative multi-line oversell rollback', async () => {
+    const { app } = createTestServer();
+
+    const healthRes = await request(app).get('/api/health');
+    expect(healthRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(healthRes.headers['x-frame-options']).toBe('DENY');
+    expect(healthRes.headers['content-security-policy']).toContain("script-src 'self'");
+    expect(healthRes.headers['permissions-policy']).toContain('geolocation=()');
+
+    // Reject payload > 100 KB
+    const oversizedRes = await request(app)
+      .post('/api/products')
+      .send({ name: 'A'.repeat(120 * 1024) });
+    expect(oversizedRes.status).toBe(413);
+    expect(oversizedRes.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+
+    // Reject invalid price floor on create and update
+    const invalidProd = await request(app).post('/api/products').send({
+      name: 'Bad Floor Item',
+      category: 'General',
+      unit: 'pack',
+      expiryTracked: false,
+      sellingPrice: 50,
+      minimumSellingPrice: 80,
+      minimumStock: 2
+    });
+    expect(invalidProd.status).toBe(400);
+
+    const invalidPatch = await request(app)
+      .patch('/api/products/prod-biscuits-marie')
+      .send({ minimumSellingPrice: 999 });
+    expect(invalidPatch.status).toBe(400);
+
+    // Search & filter verification
+    const filtered = await request(app).get('/api/products?search=Quinoa&condition=POTENTIAL_DEAD_STOCK');
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.data.items.length).toBe(1);
+    expect(filtered.body.data.items[0].productId).toBe('prod-quinoa-organic');
+
+    // Cumulative multi-line oversell on same product (Milk has 5 sellable units; 3 + 3 = 6 > 5)
+    const cumulativeOversell = await request(app).post('/api/sales').send({
+      lines: [
+        { productId: 'prod-milk-toned', quantity: 3 },
+        { productId: 'prod-milk-toned', quantity: 3 }
+      ]
+    });
+    expect(cumulativeOversell.status).toBe(409);
+
+    const milkAfter = await request(app).get('/api/products/prod-milk-toned');
+    expect(milkAfter.body.data.product.intelligence.sellableStock).toBe(5);
+  });
+
+  it('validates settings windows, blocks saving unsafe/expired promotions, and caches duplicate AI drafts', async () => {
+    let geminiCalls = 0;
+    const countingGemini = {
+      isConfigured: () => true,
+      async generatePromotionJson(ctx) {
+        geminiCalls += 1;
+        return {
+          language: ctx.requestedLanguage,
+          campaignTitle: 'Cached Offer Title',
+          strategyLabel: 'Excess Clearance',
+          messageBody: `${ctx.productName} available at ₹${ctx.offerPriceINR}.`,
+          callToAction: 'Shop today!',
+          offerTerms: `${ctx.discountPercent}% off`,
+          validityText: ctx.validityText,
+          factualClaimsUsed: [`Price ₹${ctx.offerPriceINR}`]
+        };
+      }
+    };
+
+    const { app } = createTestServer({ geminiClient: countingGemini });
+
+    const badSettings = await request(app)
+      .patch('/api/settings')
+      .send({ expiryCriticalDays: 10, expiryWarningDays: 5 });
+    expect(badSettings.status).toBe(400);
+
+    // Duplicate unchanged generation must hit short-lived cache (1 Gemini call, not 2)
+    await request(app).post('/api/promotions/generate').send({
+      productId: 'prod-biscuits-marie',
+      language: 'Marathi',
+      discountPercent: 15,
+      validityDays: 3
+    });
+    await request(app).post('/api/promotions/generate').send({
+      productId: 'prod-biscuits-marie',
+      language: 'Marathi',
+      discountPercent: 15,
+      validityDays: 3
+    });
+    expect(geminiCalls).toBe(1);
+
+    // Server must block saving/approving a below-floor promotion even if client tampers payload
+    const tamperedSave = await request(app).post('/api/promotions').send({
+      productId: 'prod-biscuits-marie',
+      language: 'English',
+      strategyLabel: 'Manual',
+      campaignTitle: 'Too Cheap Offer',
+      messageBody: 'Attempted below-floor offer price.',
+      callToAction: 'Buy now',
+      discountPercent: 45,
+      status: 'APPROVED'
+    });
+    expect(tamperedSave.status).toBe(400);
+    expect(tamperedSave.body.error.code).toBe('OFFER_CONSTRAINT_VIOLATION');
+  });
 });

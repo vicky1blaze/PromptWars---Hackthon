@@ -1,4 +1,8 @@
 import { buildDemoDataset, DEMO_SHOP_ID } from '../services/demoSeedService.js';
+import {
+  buildSaleRecordAndMovements,
+  computeAdjustmentTransition
+} from '../services/inventoryLedgerHelpers.js';
 import { AppError } from '../utils/errors.js';
 
 function clone(value) {
@@ -152,46 +156,16 @@ export class InMemoryRepository {
       }
 
       const plan = buildPlan({ shop: clone(store.shop), productsById, batchesByProductId });
-
       const nowIso = new Date().toISOString();
-      const saleLines = plan.allocatedLines.map((line, idx) => ({
-        lineId: `${saleId}-line-${idx + 1}`,
-        saleId,
-        productId: line.productId,
-        quantity: line.quantity,
-        unitSellingPricePaise: line.unitSellingPricePaise,
-        allocatedBatches: line.allocatedBatches
-      }));
-
-      const sale = {
-        saleId,
+      const { sale, movements } = buildSaleRecordAndMovements({
         shopId,
+        saleId,
         soldAt,
-        totalPaise: plan.totalPaise,
-        status: 'COMPLETED',
         source,
         notes,
-        lines: saleLines,
-        createdAt: nowIso
-      };
-
-      const movements = [];
-      for (const line of saleLines) {
-        for (const alloc of line.allocatedBatches) {
-          const movement = {
-            movementId: `mov-${saleId}-${line.lineId}-${alloc.batchId}`,
-            shopId,
-            productId: line.productId,
-            batchId: alloc.batchId,
-            type: 'SALE',
-            quantityDelta: -alloc.quantity,
-            occurredAt: soldAt,
-            reason: notes ? `Sale: ${notes}` : `Sale (${saleId})`,
-            referenceId: saleId
-          };
-          movements.push(movement);
-        }
-      }
+        plan,
+        nowIso
+      });
 
       // Commit atomically (all validations passed)
       for (const [batchId, newRemainingQty] of plan.batchUpdates.entries()) {
@@ -235,37 +209,17 @@ export class InMemoryRepository {
         }
       }
 
-      const nextQty = Number((Number(targetBatch.remainingQty) + quantityDelta).toFixed(3));
-      if (nextQty < 0) {
-        throw new AppError(
-          409,
-          'NEGATIVE_BATCH_QUANTITY',
-          `Adjustment would result in negative quantity (${nextQty}) for batch ${targetBatch.lotCode || targetBatch.batchId}.`
-        );
-      }
-
-      const nextStatus =
-        type === 'EXPIRED_DISPOSAL' && nextQty === 0 ? 'DISPOSED' : targetBatch.status;
-
-      const nowIso = new Date().toISOString();
-      const updatedBatch = {
-        ...targetBatch,
-        remainingQty: nextQty,
-        status: nextStatus,
-        updatedAt: nowIso
-      };
-
-      const movement = {
-        movementId,
+      const { updatedBatch, movement } = computeAdjustmentTransition({
         shopId,
+        movementId,
         productId,
-        batchId: targetBatch.batchId,
+        targetBatch,
         type,
         quantityDelta,
-        occurredAt,
         reason,
-        referenceId: targetBatch.batchId
-      };
+        occurredAt,
+        nowIso: new Date().toISOString()
+      });
 
       store.batches.set(targetBatch.batchId, updatedBatch);
       store.stockMovements.set(movementId, movement);

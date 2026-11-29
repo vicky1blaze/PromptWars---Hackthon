@@ -50,24 +50,27 @@ PromptWars/
 ├── backend/
 │   └── src/
 │       ├── config/        # Environment configuration
+│       ├── controllers/   # Thin HTTP request/response controllers
+│       ├── data/          # Demo grocery catalog definitions
 │       ├── middleware/    # CORS, rate limiter, Zod boundary validation, error handler
 │       ├── repositories/  # FirestoreRepository & InMemoryRepository
 │       ├── routes/        # Health, inventory/sales/alerts, promotions routes
 │       ├── schemas/       # Zod schemas for API & Gemini output
-│       ├── services/      # Deterministic intelligence, FEFO, alerts, Gemini client, promotions, demo seed
-│       └── utils/         # Shop-local date math, integer minor-unit money helpers, errors
+│       ├── services/      # Intelligence rules, FEFO, alerts, Gemini client, promotions, products, sales
+│       └── utils/         # Async handler, serializers, shop-local date & money helpers, errors
 ├── frontend/
 │   └── src/
-│       ├── components/    # Accessible modals, priority badges
+│       ├── components/    # Accessible modals, reusable product forms, poster & promo review panels
 │       ├── pages/         # Dashboard, Inventory & Batches, Alerts, Sales & Ledger, Promotions Studio, Settings
 │       ├── services/      # API client
-│       ├── styles/        # Tailwind CSS + focus/reduced-motion accessibility rules
+│       ├── styles/        # Tailwind CSS + focus/reduced-motion/print accessibility rules
 │       └── utils/         # Formatters & WhatsApp share link builder
 ├── tests/
-│   ├── unit/              # Domain calculations, FEFO, expiry edge cases, pricing floor, AI schema checks
-│   └── integration/       # Express API workflows, oversell 409, alert lifecycle, Gemini fallback
+│   ├── unit/              # Domain calculations, FEFO, Gemini parsing/errors, formatters & UI accessibility
+│   └── integration/       # Express API workflows, security headers, oversell 409, Gemini fallback & cache
 ├── firestore.rules
 ├── firestore.indexes.json
+├── .editorconfig
 ├── .env.example
 └── package.json
 ```

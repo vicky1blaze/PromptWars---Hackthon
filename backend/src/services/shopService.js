@@ -1,85 +1,21 @@
-import crypto from 'node:crypto';
 import { AppError } from '../utils/errors.js';
-import { fromMinorUnits, toMinorUnits } from '../utils/moneyUtils.js';
-import { getShopLocalDate } from '../utils/dateUtils.js';
+import { serializeProduct } from '../utils/serializers.js';
 import { buildDemoDataset, DEMO_SHOP_ID } from './demoSeedService.js';
-import { computeFefoSaleAllocations, isBatchExpired } from './fefoService.js';
 import { evaluateShopIntelligence, PRIORITY_RANK } from './intelligenceService.js';
 import { reconcileAlerts } from './alertService.js';
-
-function serializeProduct(product, insight = null) {
-  return {
-    productId: product.productId,
-    shopId: product.shopId,
-    name: product.name,
-    category: product.category,
-    brand: product.brand || '',
-    unit: product.unit,
-    expiryTracked: Boolean(product.expiryTracked),
-    sellingPrice: fromMinorUnits(product.sellingPricePaise),
-    sellingPricePaise: product.sellingPricePaise,
-    purchaseCostRef: fromMinorUnits(product.purchaseCostRefPaise),
-    purchaseCostRefPaise: product.purchaseCostRefPaise,
-    minimumSellingPrice: fromMinorUnits(product.minimumSellingPricePaise),
-    minimumSellingPricePaise: product.minimumSellingPricePaise,
-    maxDiscountPercent: product.maxDiscountPercent ?? null,
-    minimumStock: product.minimumStock,
-    targetCoverageDays: product.targetCoverageDays ?? null,
-    maxStockThreshold: product.maxStockThreshold ?? null,
-    replenishmentLeadDays: product.replenishmentLeadDays ?? null,
-    active: Boolean(product.active),
-    createdAt: product.createdAt,
-    updatedAt: product.updatedAt,
-    ...(insight ? { intelligence: insight } : {})
-  };
-}
-
-function serializeBatch(batch, product, shopLocalToday) {
-  const expired = product ? isBatchExpired(batch, product, shopLocalToday) : false;
-  return {
-    batchId: batch.batchId,
-    shopId: batch.shopId,
-    productId: batch.productId,
-    lotCode: batch.lotCode || '',
-    receivedAt: batch.receivedAt,
-    expiryDate: batch.expiryDate || null,
-    receivedQty: batch.receivedQty,
-    remainingQty: batch.remainingQty,
-    unitCost: fromMinorUnits(batch.unitCostPaise),
-    unitCostPaise: batch.unitCostPaise,
-    status: batch.status,
-    isExpired: expired,
-    isSellable: batch.status === 'ACTIVE' && batch.remainingQty > 0 && !expired,
-    createdAt: batch.createdAt,
-    updatedAt: batch.updatedAt
-  };
-}
-
-function serializeSale(sale, productsById) {
-  return {
-    saleId: sale.saleId,
-    shopId: sale.shopId,
-    soldAt: sale.soldAt,
-    total: fromMinorUnits(sale.totalPaise),
-    totalPaise: sale.totalPaise,
-    status: sale.status,
-    source: sale.source,
-    notes: sale.notes || '',
-    lines: (sale.lines || []).map((line) => ({
-      ...line,
-      productName: productsById.get(line.productId)?.name || line.productId,
-      unitSellingPrice: fromMinorUnits(line.unitSellingPricePaise)
-    }))
-  };
-}
+import { ProductService } from './productService.js';
+import { SalesService } from './salesService.js';
 
 /**
- * Coordinates inventory CRUD, FEFO sales, stock ledger adjustments,
- * deterministic intelligence recalculation, and demo resets.
+ * Coordinates shop dashboard, configurable thresholds, alert lifecycle, and demo reset,
+ * delegating product/batch CRUD and FEFO sales to ProductService and SalesService.
  */
 export class ShopService {
   constructor(repository) {
     this.repo = repository;
+    const onMutate = (shopId) => this.recalculateAlerts(shopId);
+    this.productService = new ProductService(repository, onMutate);
+    this.salesService = new SalesService(repository, onMutate);
   }
 
   async ensureInitialized() {
@@ -115,13 +51,9 @@ export class ShopService {
     ]);
 
     const evaluation = evaluateShopIntelligence({ shop, products, batches, sales });
-    let alerts = existingAlerts;
-    if (existingAlerts.length === 0) {
-      alerts = reconcileAlerts({ existingAlerts, productInsights: evaluation.productInsights });
+    const alerts = reconcileAlerts({ existingAlerts, productInsights: evaluation.productInsights });
+    if (existingAlerts.length === 0 && alerts.length > 0) {
       await this.repo.saveAlerts(shopId, alerts);
-    } else {
-      // Refresh non-persisted live alert projection on read while keeping persisted status
-      alerts = reconcileAlerts({ existingAlerts, productInsights: evaluation.productInsights });
     }
 
     const activeAlerts = alerts.filter((a) => a.status === 'OPEN');
@@ -217,386 +149,44 @@ export class ShopService {
     return updatedShop;
   }
 
-  async listProducts(shopId = DEMO_SHOP_ID, query) {
-    await this.ensureInitialized();
-    const [shop, products, batches, sales] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.listProducts(shopId),
-      this.repo.listBatches(shopId),
-      this.repo.listSales(shopId)
-    ]);
-
-    const shopLocalToday = getShopLocalDate(shop.timezone);
-    const evaluation = evaluateShopIntelligence({ shop, products, batches, sales });
-
-    const enriched = products.map((product) => {
-      const insight = evaluation.insightsByProductId.get(product.productId) || null;
-      return serializeProduct(product, insight);
-    });
-
-    const searchLower = (query.search || '').toLowerCase();
-    const filtered = enriched.filter((item) => {
-      if (query.active === 'true' && !item.active) return false;
-      if (query.active === 'false' && item.active) return false;
-      if (query.category && item.category !== query.category) return false;
-      if (searchLower) {
-        const hay = `${item.name} ${item.category} ${item.brand}`.toLowerCase();
-        if (!hay.includes(searchLower)) return false;
-      }
-      if (query.priority && item.intelligence?.highestPriority !== query.priority) return false;
-      if (query.condition) {
-        const hasCond = item.intelligence?.conditions?.some(
-          (c) => c.conditionType === query.condition
-        );
-        if (!hasCond) return false;
-      }
-      return true;
-    });
-
-    filtered.sort((a, b) => {
-      const rankA = PRIORITY_RANK[a.intelligence?.highestPriority] || 0;
-      const rankB = PRIORITY_RANK[b.intelligence?.highestPriority] || 0;
-      if (rankB !== rankA) return rankB - rankA;
-      return a.name.localeCompare(b.name);
-    });
-
-    const total = filtered.length;
-    const start = (query.page - 1) * query.limit;
-    const items = filtered.slice(start, start + query.limit);
-
-    const categories = Array.from(new Set(products.map((p) => p.category))).sort();
-
-    return {
-      items,
-      categories,
-      shopLocalToday,
-      pagination: {
-        page: query.page,
-        limit: query.limit,
-        total,
-        totalPages: Math.max(1, Math.ceil(total / query.limit))
-      }
-    };
+  listProducts(shopId, query) {
+    return this.productService.listProducts(shopId, query);
   }
 
-  async getProductDetail(shopId = DEMO_SHOP_ID, productId) {
-    await this.ensureInitialized();
-    const [shop, product, batches, sales, movements] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.getProduct(shopId, productId),
-      this.repo.listBatches(shopId, productId),
-      this.repo.listSales(shopId),
-      this.repo.listStockMovements(shopId, productId)
-    ]);
-
-    if (!product) {
-      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
-    }
-
-    const evaluation = evaluateShopIntelligence({
-      shop,
-      products: [product],
-      batches,
-      sales
-    });
-    const insight = evaluation.insightsByProductId.get(productId) || null;
-
-    return {
-      product: serializeProduct(product, insight),
-      batches: batches
-        .map((b) => serializeBatch(b, product, evaluation.shopLocalToday))
-        .sort((a, b) => (a.expiryDate || '9999-12-31').localeCompare(b.expiryDate || '9999-12-31')),
-      recentMovements: movements.slice(0, 25)
-    };
+  getProductDetail(shopId, productId) {
+    return this.productService.getProductDetail(shopId, productId);
   }
 
-  async createProduct(shopId = DEMO_SHOP_ID, input) {
-    await this.ensureInitialized();
-    const nowIso = new Date().toISOString();
-    const productId = `prod-${crypto.randomUUID().slice(0, 8)}`;
-
-    const product = {
-      productId,
-      shopId,
-      name: input.name,
-      category: input.category,
-      brand: input.brand || '',
-      unit: input.unit,
-      expiryTracked: input.expiryTracked,
-      sellingPricePaise: toMinorUnits(input.sellingPrice),
-      purchaseCostRefPaise: toMinorUnits(input.purchaseCostRef),
-      minimumSellingPricePaise: toMinorUnits(input.minimumSellingPrice),
-      maxDiscountPercent: input.maxDiscountPercent ?? null,
-      minimumStock: input.minimumStock,
-      targetCoverageDays: input.targetCoverageDays ?? null,
-      maxStockThreshold: input.maxStockThreshold ?? null,
-      replenishmentLeadDays: input.replenishmentLeadDays ?? null,
-      active: true,
-      createdAt: nowIso,
-      updatedAt: nowIso
-    };
-
-    await this.repo.createProduct(shopId, product);
-    await this.recalculateAlerts(shopId);
-    return serializeProduct(product);
+  createProduct(shopId, input) {
+    return this.productService.createProduct(shopId, input);
   }
 
-  async updateProduct(shopId = DEMO_SHOP_ID, productId, input) {
-    await this.ensureInitialized();
-    const existing = await this.repo.getProduct(shopId, productId);
-    if (!existing) {
-      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
-    }
-
-    const nextSellingPaise =
-      input.sellingPrice !== undefined
-        ? toMinorUnits(input.sellingPrice)
-        : existing.sellingPricePaise;
-    const nextMinSellingPaise =
-      input.minimumSellingPrice !== undefined
-        ? toMinorUnits(input.minimumSellingPrice)
-        : existing.minimumSellingPricePaise;
-
-    if (
-      nextMinSellingPaise !== null &&
-      nextMinSellingPaise !== undefined &&
-      nextMinSellingPaise > nextSellingPaise
-    ) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'Minimum selling price cannot exceed selling price.',
-        { minimumSellingPrice: 'Must be <= selling price.' }
-      );
-    }
-
-    const patch = {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.category !== undefined ? { category: input.category } : {}),
-      ...(input.brand !== undefined ? { brand: input.brand } : {}),
-      ...(input.unit !== undefined ? { unit: input.unit } : {}),
-      ...(input.expiryTracked !== undefined ? { expiryTracked: input.expiryTracked } : {}),
-      ...(input.sellingPrice !== undefined ? { sellingPricePaise: nextSellingPaise } : {}),
-      ...(input.purchaseCostRef !== undefined
-        ? { purchaseCostRefPaise: toMinorUnits(input.purchaseCostRef) }
-        : {}),
-      ...(input.minimumSellingPrice !== undefined
-        ? { minimumSellingPricePaise: nextMinSellingPaise }
-        : {}),
-      ...(input.maxDiscountPercent !== undefined
-        ? { maxDiscountPercent: input.maxDiscountPercent }
-        : {}),
-      ...(input.minimumStock !== undefined ? { minimumStock: input.minimumStock } : {}),
-      ...(input.targetCoverageDays !== undefined
-        ? { targetCoverageDays: input.targetCoverageDays }
-        : {}),
-      ...(input.maxStockThreshold !== undefined
-        ? { maxStockThreshold: input.maxStockThreshold }
-        : {}),
-      ...(input.replenishmentLeadDays !== undefined
-        ? { replenishmentLeadDays: input.replenishmentLeadDays }
-        : {}),
-      ...(input.active !== undefined ? { active: input.active } : {})
-    };
-
-    const updated = await this.repo.updateProduct(shopId, productId, patch);
-    await this.recalculateAlerts(shopId);
-    return serializeProduct(updated);
+  updateProduct(shopId, productId, input) {
+    return this.productService.updateProduct(shopId, productId, input);
   }
 
-  async listProductBatches(shopId = DEMO_SHOP_ID, productId) {
-    await this.ensureInitialized();
-    const [shop, product, batches] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.getProduct(shopId, productId),
-      this.repo.listBatches(shopId, productId)
-    ]);
-    if (!product) {
-      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
-    }
-    const todayLocal = getShopLocalDate(shop.timezone);
-    return batches
-      .map((b) => serializeBatch(b, product, todayLocal))
-      .sort((a, b) => (a.expiryDate || '9999-12-31').localeCompare(b.expiryDate || '9999-12-31'));
+  listProductBatches(shopId, productId) {
+    return this.productService.listProductBatches(shopId, productId);
   }
 
-  async receiveBatch(shopId = DEMO_SHOP_ID, productId, input) {
-    await this.ensureInitialized();
-    const [shop, product] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.getProduct(shopId, productId)
-    ]);
-    if (!product) {
-      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product not found.');
-    }
-
-    if (product.expiryTracked && !input.expiryDate) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'Expiry date is required for expiry-tracked products.',
-        { expiryDate: 'Provide an expiry date for this expiry-tracked product.' }
-      );
-    }
-
-    const nowIso = new Date().toISOString();
-    const batchId = `batch-${crypto.randomUUID().slice(0, 8)}`;
-    const lotCode = input.lotCode || `LOT-${batchId.slice(-4).toUpperCase()}`;
-
-    const batch = {
-      batchId,
-      shopId,
-      productId,
-      lotCode,
-      receivedAt: input.receivedAt,
-      expiryDate: product.expiryTracked ? input.expiryDate : null,
-      receivedQty: input.receivedQty,
-      remainingQty: input.receivedQty,
-      unitCostPaise:
-        input.unitCost !== null && input.unitCost !== undefined
-          ? toMinorUnits(input.unitCost)
-          : product.purchaseCostRefPaise,
-      status: 'ACTIVE',
-      createdAt: nowIso,
-      updatedAt: nowIso
-    };
-
-    const movement = {
-      movementId: `mov-${crypto.randomUUID().slice(0, 8)}`,
-      shopId,
-      productId,
-      batchId,
-      type: 'RECEIPT',
-      quantityDelta: input.receivedQty,
-      occurredAt: nowIso,
-      reason: `Batch received (${lotCode})`,
-      referenceId: batchId
-    };
-
-    await this.repo.createBatchWithMovement(shopId, batch, movement);
-    await this.recalculateAlerts(shopId);
-    const todayLocal = getShopLocalDate(shop.timezone);
-    return { batch: serializeBatch(batch, product, todayLocal), movement };
+  receiveBatch(shopId, productId, input) {
+    return this.productService.receiveBatch(shopId, productId, input);
   }
 
-  async recordSale(shopId = DEMO_SHOP_ID, input) {
-    await this.ensureInitialized();
-    const saleId = `sale-${crypto.randomUUID().slice(0, 8)}`;
-    const soldAt = input.soldAt || new Date().toISOString();
-
-    const normalizedLines = input.lines.map((line) => ({
-      productId: line.productId,
-      quantity: line.quantity,
-      ...(line.unitSellingPrice !== undefined
-        ? { unitSellingPricePaise: toMinorUnits(line.unitSellingPrice) }
-        : {})
-    }));
-
-    const result = await this.repo.executeAtomicSale(shopId, {
-      saleId,
-      soldAt,
-      source: input.source || 'MANUAL_ENTRY',
-      notes: input.notes || '',
-      buildPlan({ shop, productsById, batchesByProductId }) {
-        const shopLocalToday = getShopLocalDate(shop.timezone);
-        return computeFefoSaleAllocations({
-          lines: normalizedLines,
-          productsById,
-          batchesByProductId,
-          shopLocalToday
-        });
-      }
-    });
-
-    await this.recalculateAlerts(shopId);
-    const products = await this.repo.listProducts(shopId);
-    const productsById = new Map(products.map((p) => [p.productId, p]));
-    return {
-      sale: serializeSale(result.sale, productsById),
-      movements: result.movements
-    };
+  recordSale(shopId, input) {
+    return this.salesService.recordSale(shopId, input);
   }
 
-  async listSales(shopId = DEMO_SHOP_ID, query) {
-    await this.ensureInitialized();
-    const [sales, products] = await Promise.all([
-      this.repo.listSales(shopId),
-      this.repo.listProducts(shopId)
-    ]);
-    const productsById = new Map(products.map((p) => [p.productId, p]));
-
-    const filtered = query.productId
-      ? sales.filter((s) => s.lines?.some((l) => l.productId === query.productId))
-      : sales;
-
-    const total = filtered.length;
-    const start = (query.page - 1) * query.limit;
-    const items = filtered
-      .slice(start, start + query.limit)
-      .map((s) => serializeSale(s, productsById));
-
-    return {
-      items,
-      pagination: {
-        page: query.page,
-        limit: query.limit,
-        total,
-        totalPages: Math.max(1, Math.ceil(total / query.limit))
-      }
-    };
+  listSales(shopId, query) {
+    return this.salesService.listSales(shopId, query);
   }
 
-  async recordAdjustment(shopId = DEMO_SHOP_ID, input) {
-    await this.ensureInitialized();
-    const movementId = `mov-${crypto.randomUUID().slice(0, 8)}`;
-    const occurredAt = new Date().toISOString();
-
-    const result = await this.repo.executeAtomicAdjustment(shopId, {
-      movementId,
-      productId: input.productId,
-      batchId: input.batchId,
-      type: input.type,
-      quantityDelta: input.quantityDelta,
-      reason: input.reason,
-      occurredAt
-    });
-
-    await this.recalculateAlerts(shopId);
-    const [shop, product] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.getProduct(shopId, input.productId)
-    ]);
-    const todayLocal = getShopLocalDate(shop.timezone);
-    return {
-      batch: serializeBatch(result.batch, product, todayLocal),
-      movement: result.movement
-    };
+  recordAdjustment(shopId, input) {
+    return this.salesService.recordAdjustment(shopId, input);
   }
 
-  async listStockMovements(shopId = DEMO_SHOP_ID, query) {
-    await this.ensureInitialized();
-    const [movements, products] = await Promise.all([
-      this.repo.listStockMovements(shopId, query.productId || null),
-      this.repo.listProducts(shopId)
-    ]);
-    const productsById = new Map(products.map((p) => [p.productId, p]));
-
-    const total = movements.length;
-    const start = (query.page - 1) * query.limit;
-    const items = movements.slice(start, start + query.limit).map((m) => ({
-      ...m,
-      productName: productsById.get(m.productId)?.name || m.productId
-    }));
-
-    return {
-      items,
-      pagination: {
-        page: query.page,
-        limit: query.limit,
-        total,
-        totalPages: Math.max(1, Math.ceil(total / query.limit))
-      }
-    };
+  listStockMovements(shopId, query) {
+    return this.salesService.listStockMovements(shopId, query);
   }
 
   async listAlerts(shopId = DEMO_SHOP_ID, query) {

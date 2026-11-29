@@ -226,9 +226,11 @@ export function SalesLedgerPage({ onDataChanged }) {
           </div>
           <div className="flex gap-2" role="tablist" aria-label="Ledger view">
             <button
+              id="tab-sales-history"
               type="button"
               role="tab"
               aria-selected={activeSubtab === 'sales'}
+              aria-controls="panel-sales-history"
               onClick={() => setActiveSubtab('sales')}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 activeSubtab === 'sales'
@@ -239,9 +241,11 @@ export function SalesLedgerPage({ onDataChanged }) {
               Sales History ({sales.length})
             </button>
             <button
+              id="tab-movement-ledger"
               type="button"
               role="tab"
               aria-selected={activeSubtab === 'movements'}
+              aria-controls="panel-movement-ledger"
               onClick={() => setActiveSubtab('movements')}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                 activeSubtab === 'movements'
@@ -263,7 +267,12 @@ export function SalesLedgerPage({ onDataChanged }) {
         {loading ? (
           <p className="py-6 text-center text-sm text-slate-600">Loading history...</p>
         ) : activeSubtab === 'sales' ? (
-          <div className="mt-3 overflow-x-auto">
+          <div
+            id="panel-sales-history"
+            role="tabpanel"
+            aria-labelledby="tab-sales-history"
+            className="mt-3 overflow-x-auto"
+          >
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
@@ -279,7 +288,7 @@ export function SalesLedgerPage({ onDataChanged }) {
                     <td className="px-3 py-2 text-slate-700">{formatDateTime(s.soldAt)}</td>
                     <td className="px-3 py-2">
                       <span className="font-semibold text-slate-900">{s.saleId}</span>
-                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
                         {s.source}
                       </span>
                     </td>
@@ -295,7 +304,12 @@ export function SalesLedgerPage({ onDataChanged }) {
             </table>
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <div
+            id="panel-movement-ledger"
+            role="tabpanel"
+            aria-labelledby="tab-movement-ledger"
+            className="mt-3 overflow-x-auto"
+          >
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">

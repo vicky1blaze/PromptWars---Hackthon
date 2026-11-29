@@ -16,4 +16,16 @@
       scroll-behavior: auto !important;
     }
   }
+
+  @media print {
+    header,
+    nav,
+    footer {
+      display: none !important;
+    }
+
+    .print-poster {
+      break-inside: avoid;
+    }
+  }
 }

@@ -149,7 +149,7 @@ export function AlertDetailModal({
               </button>
             ))}
           </div>
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-slate-600">
             Last evaluated: {formatDateTime(alert.updatedAt)}
           </p>
         </div>

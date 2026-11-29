@@ -124,7 +124,7 @@ export default function App() {
                   {item.label}
                   {item.id === 'alerts' && dashboard?.kpis?.openAlertCount > 0 && (
                     <span
-                      className={`ml-1.5 rounded-full px-1.5 py-0.2 text-[11px] ${
+                      className={`ml-1.5 rounded-full px-1.5 py-0.5 text-xs ${
                         active ? 'bg-teal-950 text-white' : 'bg-red-100 text-red-900'
                       }`}
                     >
@@ -190,6 +190,10 @@ export default function App() {
         onLaunchPromotion={handleLaunchPromotion}
         onInspectProduct={handleInspectProduct}
       />
+
+      <footer className="mt-10 border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-600">
+        ShopSense • Deterministic Stock Triage &amp; Merchant-Approved Multilingual Promotions
+      </footer>
     </div>
   );
 }
