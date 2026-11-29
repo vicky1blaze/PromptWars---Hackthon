@@ -49,7 +49,7 @@ export function loadEnv(overrides = {}) {
     firebaseProjectId: source.FIREBASE_PROJECT_ID || '',
     firebaseServiceAccountJson: source.FIREBASE_SERVICE_ACCOUNT_JSON || '',
     geminiApiKey,
-    geminiModel: (source.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+    geminiModel: (source.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
     geminiTimeoutMs: Number.isFinite(timeoutMs) && timeoutMs >= 1000 ? timeoutMs : 12000
   };
 }

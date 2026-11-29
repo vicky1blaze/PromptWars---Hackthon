@@ -72,7 +72,7 @@ export class GeminiClient {
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.35,
-        maxOutputTokens: 700
+        maxOutputTokens: 2500
       }
     };
 
@@ -117,10 +117,22 @@ export class GeminiClient {
         }
 
         const payload = await response.json();
-        const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const parts = payload?.candidates?.[0]?.content?.parts || [];
+        const rawText = parts
+          .filter((part) => !part?.thought && typeof part?.text === 'string')
+          .map((part) => part.text)
+          .join('');
 
-        if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+        if (!rawText || !rawText.trim()) {
           throw new GeminiClientError('EMPTY_RESPONSE', 'Gemini returned an empty response.');
+        }
+
+        const finishReason = payload?.candidates?.[0]?.finishReason;
+        if (finishReason === 'MAX_TOKENS') {
+          throw new GeminiClientError(
+            'MALFORMED_OUTPUT',
+            'Gemini response was truncated at maxOutputTokens before completing JSON.'
+          );
         }
 
         return parseJsonSafely(rawText);

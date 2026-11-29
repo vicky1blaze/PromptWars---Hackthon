@@ -97,7 +97,7 @@ Key variables (never commit `.env` or credential JSON files):
 - `STORAGE_MODE`: `auto` (uses Firestore when Firebase credentials or `FIRESTORE_EMULATOR_HOST` are set; otherwise uses the in-memory demo store), `firestore`, or `memory`
 - `FIREBASE_PROJECT_ID` / `GOOGLE_APPLICATION_CREDENTIALS` / `FIREBASE_SERVICE_ACCOUNT_JSON` / `FIRESTORE_EMULATOR_HOST`: Server-side Firebase Firestore configuration
 - `GEMINI_API_KEY`: Server-side Google Gemini API key (optional for local demo; falls back to labeled deterministic templates when absent)
-- `GEMINI_MODEL`: Gemini model identifier (default `gemini-2.5-flash`)
+- `GEMINI_MODEL`: Gemini model identifier (default `gemini-3.5-flash`)
 - `VITE_API_BASE_URL`: Leave empty during Vite dev (proxied to `/api`); set to deployed backend base URL when hosting frontend separately
 
 ---
