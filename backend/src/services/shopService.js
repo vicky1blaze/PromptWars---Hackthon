@@ -3,26 +3,17 @@ import { serializeProduct } from '../utils/serializers.js';
 import { buildDemoDataset, DEMO_SHOP_ID } from './demoSeedService.js';
 import { evaluateShopIntelligence, PRIORITY_RANK } from './intelligenceService.js';
 import { reconcileAlerts } from './alertService.js';
-import { ProductService } from './productService.js';
-import { SalesService } from './salesService.js';
 
 /**
- * Coordinates shop dashboard, configurable thresholds, alert lifecycle, and demo reset,
- * delegating product/batch CRUD and FEFO sales to ProductService and SalesService.
+ * Coordinates shop dashboard, configurable thresholds, alert lifecycle, and demo reset.
  */
 export class ShopService {
   constructor(repository) {
     this.repo = repository;
-    const onMutate = (shopId) => this.recalculateAlerts(shopId);
-    this.productService = new ProductService(repository, onMutate);
-    this.salesService = new SalesService(repository, onMutate);
   }
 
-  async ensureInitialized() {
+  async _loadAndEvaluate(shopId, { persistMode = 'if_empty' } = {}) {
     await this.repo.ensureDemoSeeded();
-  }
-
-  async recalculateAlerts(shopId = DEMO_SHOP_ID) {
     const [shop, products, batches, sales, existingAlerts] = await Promise.all([
       this.repo.getShop(shopId),
       this.repo.listProducts(shopId),
@@ -32,57 +23,42 @@ export class ShopService {
     ]);
 
     const evaluation = evaluateShopIntelligence({ shop, products, batches, sales });
-    const reconciled = reconcileAlerts({
+    const alerts = reconcileAlerts({
       existingAlerts,
       productInsights: evaluation.productInsights
     });
-    await this.repo.saveAlerts(shopId, reconciled);
-    return { shop, evaluation, alerts: reconciled };
+
+    if (persistMode === 'always' || (persistMode === 'if_empty' && existingAlerts.length === 0 && alerts.length > 0)) {
+      await this.repo.saveAlerts(shopId, alerts);
+    }
+
+    return { shop, evaluation, alerts };
+  }
+
+  async recalculateAlerts(shopId = DEMO_SHOP_ID) {
+    return this._loadAndEvaluate(shopId, { persistMode: 'always' });
   }
 
   async getDashboard(shopId = DEMO_SHOP_ID) {
-    await this.ensureInitialized();
-    const [shop, products, batches, sales, existingAlerts] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.listProducts(shopId),
-      this.repo.listBatches(shopId),
-      this.repo.listSales(shopId),
-      this.repo.listAlerts(shopId)
-    ]);
-
-    const evaluation = evaluateShopIntelligence({ shop, products, batches, sales });
-    const alerts = reconcileAlerts({ existingAlerts, productInsights: evaluation.productInsights });
-    if (existingAlerts.length === 0 && alerts.length > 0) {
-      await this.repo.saveAlerts(shopId, alerts);
-    }
+    const { shop, evaluation, alerts } = await this._loadAndEvaluate(shopId, {
+      persistMode: 'if_empty'
+    });
 
     const activeAlerts = alerts.filter((a) => a.status === 'OPEN');
     const criticalHighCount = activeAlerts.filter(
       (a) => a.priority === 'CRITICAL' || a.priority === 'HIGH'
     ).length;
 
-    const statusBreakdown = [
-      {
-        status: 'Critical Risk',
-        count: evaluation.productInsights.filter((x) => x.insight.highestPriority === 'CRITICAL')
-          .length
-      },
-      {
-        status: 'High Attention',
-        count: evaluation.productInsights.filter((x) => x.insight.highestPriority === 'HIGH')
-          .length
-      },
-      {
-        status: 'Medium Review',
-        count: evaluation.productInsights.filter((x) => x.insight.highestPriority === 'MEDIUM')
-          .length
-      },
-      {
-        status: 'Healthy / Normal',
-        count: evaluation.productInsights.filter((x) => x.insight.highestPriority === 'LOW')
-          .length
-      }
+    const tierDefs = [
+      ['Critical Risk', 'CRITICAL'],
+      ['High Attention', 'HIGH'],
+      ['Medium Review', 'MEDIUM'],
+      ['Healthy / Normal', 'LOW']
     ];
+    const statusBreakdown = tierDefs.map(([status, tier]) => ({
+      status,
+      count: evaluation.productInsights.filter((x) => x.insight.highestPriority === tier).length
+    }));
 
     const promotionOpportunities = evaluation.productInsights
       .filter((x) => x.insight.promoRecommended)
@@ -112,12 +88,12 @@ export class ShopService {
   }
 
   async getSettings(shopId = DEMO_SHOP_ID) {
-    await this.ensureInitialized();
+    await this.repo.ensureDemoSeeded();
     return this.repo.getShop(shopId);
   }
 
   async updateSettings(shopId = DEMO_SHOP_ID, input) {
-    await this.ensureInitialized();
+    await this.repo.ensureDemoSeeded();
     const current = await this.repo.getShop(shopId);
     if (
       input.expiryCriticalDays !== undefined &&
@@ -149,60 +125,8 @@ export class ShopService {
     return updatedShop;
   }
 
-  listProducts(shopId, query) {
-    return this.productService.listProducts(shopId, query);
-  }
-
-  getProductDetail(shopId, productId) {
-    return this.productService.getProductDetail(shopId, productId);
-  }
-
-  createProduct(shopId, input) {
-    return this.productService.createProduct(shopId, input);
-  }
-
-  updateProduct(shopId, productId, input) {
-    return this.productService.updateProduct(shopId, productId, input);
-  }
-
-  listProductBatches(shopId, productId) {
-    return this.productService.listProductBatches(shopId, productId);
-  }
-
-  receiveBatch(shopId, productId, input) {
-    return this.productService.receiveBatch(shopId, productId, input);
-  }
-
-  recordSale(shopId, input) {
-    return this.salesService.recordSale(shopId, input);
-  }
-
-  listSales(shopId, query) {
-    return this.salesService.listSales(shopId, query);
-  }
-
-  recordAdjustment(shopId, input) {
-    return this.salesService.recordAdjustment(shopId, input);
-  }
-
-  listStockMovements(shopId, query) {
-    return this.salesService.listStockMovements(shopId, query);
-  }
-
   async listAlerts(shopId = DEMO_SHOP_ID, query) {
-    await this.ensureInitialized();
-    const [shop, products, batches, sales, existingAlerts] = await Promise.all([
-      this.repo.getShop(shopId),
-      this.repo.listProducts(shopId),
-      this.repo.listBatches(shopId),
-      this.repo.listSales(shopId),
-      this.repo.listAlerts(shopId)
-    ]);
-    const evaluation = evaluateShopIntelligence({ shop, products, batches, sales });
-    const alerts = reconcileAlerts({ existingAlerts, productInsights: evaluation.productInsights });
-    if (existingAlerts.length === 0 && alerts.length > 0) {
-      await this.repo.saveAlerts(shopId, alerts);
-    }
+    const { alerts } = await this._loadAndEvaluate(shopId, { persistMode: 'if_empty' });
 
     const filtered = alerts.filter((a) => {
       if (query.priority && a.priority !== query.priority) return false;
@@ -226,7 +150,7 @@ export class ShopService {
   }
 
   async updateAlertStatus(shopId = DEMO_SHOP_ID, alertId, input) {
-    await this.ensureInitialized();
+    await this.repo.ensureDemoSeeded();
     return this.repo.updateAlert(shopId, alertId, {
       status: input.status,
       statusNote: input.statusNote || ''

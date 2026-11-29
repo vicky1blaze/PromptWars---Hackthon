@@ -151,5 +151,19 @@ describe('GeminiClient Response Parsing & Error Handling', () => {
     await expect(
       abortClient.generatePromotionJson({ requestedLanguage: 'English' })
     ).rejects.toMatchObject({ category: 'TIMEOUT' });
+
+    let persistent5xxAttempts = 0;
+    const persistent5xxClient = new GeminiClient({
+      apiKey: 'test-key',
+      model: 'gemini-3.5-flash',
+      fetchImpl: async () => {
+        persistent5xxAttempts += 1;
+        return { ok: false, status: 502 };
+      }
+    });
+    await expect(
+      persistent5xxClient.generatePromotionJson({ requestedLanguage: 'English' })
+    ).rejects.toMatchObject({ category: 'PROVIDER_ERROR' });
+    expect(persistent5xxAttempts).toBe(2);
   });
 });

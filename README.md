@@ -50,14 +50,13 @@ PromptWars/
 ├── backend/
 │   └── src/
 │       ├── config/        # Environment configuration
-│       ├── controllers/   # Thin HTTP request/response controllers
 │       ├── data/          # Demo grocery catalog definitions
 │       ├── middleware/    # CORS, rate limiter, Zod boundary validation, error handler
 │       ├── repositories/  # FirestoreRepository & InMemoryRepository
 │       ├── routes/        # Health, inventory/sales/alerts, promotions routes
 │       ├── schemas/       # Zod schemas for API & Gemini output
 │       ├── services/      # Intelligence rules, FEFO, alerts, Gemini client, promotions, products, sales
-│       └── utils/         # Async handler, serializers, shop-local date & money helpers, errors
+│       └── utils/         # Serializers, shop-local date & money helpers, JSON route wrapper & errors
 ├── frontend/
 │   └── src/
 │       ├── components/    # Accessible modals, reusable product forms, poster & promo review panels

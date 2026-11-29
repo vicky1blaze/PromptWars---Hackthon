@@ -22,3 +22,14 @@ export function formatError(code, message, fieldErrors = undefined) {
   }
   return { success: false, error };
 }
+
+/**
+ * Wraps an async Express route handler returning JSON data with standardized envelope.
+ */
+export function sendJson(statusCode, handler) {
+  return function wrappedJsonRoute(req, res, next) {
+    Promise.resolve(handler(req, res))
+      .then((data) => res.status(statusCode).json(formatSuccess(data)))
+      .catch(next);
+  };
+}

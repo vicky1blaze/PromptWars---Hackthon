@@ -13,7 +13,14 @@ const FOCUSABLE_SELECTOR = [
  * Accessible modal dialog with unique heading ID, Escape close,
  * Tab/Shift+Tab focus trapping, and focus restoration on close.
  */
-export function ModalDialog({ isOpen, onClose, title, children, maxWidthClass = 'max-w-2xl' }) {
+export function ModalDialog({
+  isOpen,
+  onClose,
+  title,
+  ariaDescribedBy = undefined,
+  children,
+  maxWidthClass = 'max-w-2xl'
+}) {
   const titleId = useId();
   const panelRef = useRef(null);
   const previousFocusRef = useRef(null);
@@ -41,7 +48,7 @@ export function ModalDialog({ isOpen, onClose, title, children, maxWidthClass = 
         }
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -75,6 +82,7 @@ export function ModalDialog({ isOpen, onClose, title, children, maxWidthClass = 
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={ariaDescribedBy}
         tabIndex={-1}
         className={`max-h-[90vh] w-full ${maxWidthClass} overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl`}
       >

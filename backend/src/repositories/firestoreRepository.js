@@ -33,6 +33,7 @@ export class FirestoreRepository {
   constructor(env) {
     this.mode = 'firestore';
     this.db = initFirestoreDb(env);
+    this._seededShops = new Set();
   }
 
   _shopRef(shopId) {
@@ -49,10 +50,12 @@ export class FirestoreRepository {
   }
 
   async ensureDemoSeeded() {
+    if (this._seededShops.has(DEMO_SHOP_ID)) return;
     const snap = await this._shopRef(DEMO_SHOP_ID).get();
     if (!snap.exists) {
       await this.replaceShopDataset(DEMO_SHOP_ID, buildDemoDataset());
     }
+    this._seededShops.add(DEMO_SHOP_ID);
   }
 
   async replaceShopDataset(shopId, dataset) {
@@ -96,6 +99,7 @@ export class FirestoreRepository {
     await writeGroup('stockMovements', dataset.stockMovements, 'movementId');
     await writeGroup('alerts', dataset.alerts, 'alertId');
     await writeGroup('promotions', dataset.promotions, 'promotionId');
+    this._seededShops.add(shopId);
 
     return dataset.shop;
   }

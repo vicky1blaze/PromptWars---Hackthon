@@ -1,7 +1,8 @@
 import { Router } from 'express';
+import { sendJson } from '../utils/errors.js';
 import { validateRequest } from '../middleware/validateRequest.js';
 import { createRateLimiter } from '../middleware/rateLimiter.js';
-import { createPromotionController } from '../controllers/promotionController.js';
+import { DEMO_SHOP_ID } from '../services/demoSeedService.js';
 import {
   promotionGenerateSchema,
   promotionQuerySchema,
@@ -13,7 +14,6 @@ import {
  */
 export function createPromotionRouter({ promotionService }) {
   const router = Router();
-  const controller = createPromotionController({ promotionService });
 
   const aiGenerateLimiter = createRateLimiter({
     windowMs: 60_000,
@@ -25,10 +25,18 @@ export function createPromotionRouter({ promotionService }) {
     '/promotions/generate',
     aiGenerateLimiter,
     validateRequest({ body: promotionGenerateSchema }),
-    controller.generateDraft
+    sendJson(200, (req) => promotionService.generateDraft(DEMO_SHOP_ID, req.body))
   );
-  router.post('/promotions', validateRequest({ body: promotionSaveSchema }), controller.savePromotion);
-  router.get('/promotions', validateRequest({ query: promotionQuerySchema }), controller.listPromotions);
+  router.post(
+    '/promotions',
+    validateRequest({ body: promotionSaveSchema }),
+    sendJson(201, (req) => promotionService.savePromotion(DEMO_SHOP_ID, req.body))
+  );
+  router.get(
+    '/promotions',
+    validateRequest({ query: promotionQuerySchema }),
+    sendJson(200, (req) => promotionService.listPromotions(DEMO_SHOP_ID, req.query))
+  );
 
   return router;
 }

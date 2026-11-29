@@ -378,4 +378,58 @@ describe('ShopSense Backend API Integration Workflows', () => {
     expect(tamperedSave.status).toBe(400);
     expect(tamperedSave.body.error.code).toBe('OFFER_CONSTRAINT_VIOLATION');
   });
+
+  it('blocks promoting zero-stock products, enforces rate limits, sets HSTS only on HTTPS, and sanitizes 500 errors', async () => {
+    const { app } = createTestServer();
+
+    // Sell all 5 remaining units of Milk -> sellableStock becomes 0 -> promotion rejected with 409 NO_SELLABLE_STOCK
+    const depleteRes = await request(app).post('/api/sales').send({
+      lines: [{ productId: 'prod-milk-toned', quantity: 5 }]
+    });
+    expect(depleteRes.status).toBe(201);
+
+    const zeroPromo = await request(app).post('/api/promotions/generate').send({
+      productId: 'prod-milk-toned',
+      language: 'English',
+      discountPercent: 5
+    });
+    expect(zeroPromo.status).toBe(409);
+    expect(zeroPromo.body.error.code).toBe('NO_SELLABLE_STOCK');
+
+    // Rate limit enforcement on /api/demo/reset (max 10 requests per window)
+    let rateLimitedResponse = null;
+    for (let i = 0; i < 12; i += 1) {
+      const res = await request(app).post('/api/demo/reset').send({ confirm: true });
+      if (res.status === 429) {
+        rateLimitedResponse = res;
+        break;
+      }
+    }
+    expect(rateLimitedResponse).not.toBeNull();
+    expect(rateLimitedResponse.body.error.code).toBe('RATE_LIMITED');
+
+    // HSTS only on HTTPS in production & sanitized 500 error envelope
+    const prodApp = createApp({
+      env: loadEnv({ NODE_ENV: 'production', STORAGE_MODE: 'memory', GEMINI_API_KEY: '' }),
+      repository: new InMemoryRepository(),
+      registerRoutes(expressApp) {
+        expressApp.get('/api/test-boom', () => {
+          throw new Error('Sensitive internal DB password string');
+        });
+      }
+    });
+
+    const plainHttpRes = await request(prodApp).get('/api/health');
+    expect(plainHttpRes.headers['strict-transport-security']).toBeUndefined();
+
+    const httpsRes = await request(prodApp)
+      .get('/api/health')
+      .set('X-Forwarded-Proto', 'https');
+    expect(httpsRes.headers['strict-transport-security']).toContain('max-age=31536000');
+
+    const errRes = await request(prodApp).get('/api/test-boom');
+    expect(errRes.status).toBe(500);
+    expect(errRes.body.error.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(JSON.stringify(errRes.body)).not.toContain('Sensitive internal DB password');
+  });
 });

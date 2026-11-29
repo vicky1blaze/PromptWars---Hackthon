@@ -355,4 +355,93 @@ describe('Deterministic Inventory Intelligence Unit Rules', () => {
     );
     expect(xssAttempt.valid).toBe(false);
   });
+
+  it('classifies slow-moving, zero-stock critical, and normal healthy inventory distinctly', () => {
+    const today = '2026-11-29';
+    const baseProd = {
+      productId: 'p-norm',
+      shopId: 'shop-test',
+      name: 'Basmati Rice',
+      unit: 'bag',
+      expiryTracked: false,
+      sellingPricePaise: toMinorUnits(500),
+      purchaseCostRefPaise: toMinorUnits(400),
+      minimumSellingPricePaise: toMinorUnits(430),
+      minimumStock: 5,
+      targetCoverageDays: 20,
+      maxStockThreshold: null,
+      replenishmentLeadDays: 3,
+      active: true
+    };
+
+    const normalInsight = evaluateProductIntelligence({
+      product: baseProd,
+      batches: [
+        {
+          batchId: 'b1',
+          productId: 'p-norm',
+          lotCode: 'R1',
+          receivedAt: addDaysToLocalDate(today, -15),
+          expiryDate: null,
+          receivedQty: 40,
+          remainingQty: 20,
+          unitCostPaise: toMinorUnits(400),
+          status: 'ACTIVE'
+        }
+      ],
+      sales: [
+        {
+          saleId: 's1',
+          soldAt: `${addDaysToLocalDate(today, -2)}T11:00:00+05:30`,
+          status: 'COMPLETED',
+          lines: [{ productId: 'p-norm', quantity: 21 }] // 1.5/day => 13.33d cover (healthy)
+        }
+      ],
+      shop: baseShop,
+      shopLocalToday: today
+    });
+    expect(normalInsight.conditions).toHaveLength(0);
+    expect(normalInsight.highestPriority).toBe('LOW');
+    expect(normalInsight.classificationLabel).toBe('Normal Stock');
+
+    const slowInsight = evaluateProductIntelligence({
+      product: baseProd,
+      batches: [
+        {
+          batchId: 'b2',
+          productId: 'p-norm',
+          lotCode: 'R2',
+          receivedAt: addDaysToLocalDate(today, -20),
+          expiryDate: null,
+          receivedQty: 12,
+          remainingQty: 8,
+          unitCostPaise: toMinorUnits(400),
+          status: 'ACTIVE'
+        }
+      ],
+      sales: [
+        {
+          saleId: 's2',
+          soldAt: `${addDaysToLocalDate(today, -3)}T11:00:00+05:30`,
+          status: 'COMPLETED',
+          lines: [{ productId: 'p-norm', quantity: 2 }] // 2/14 = 0.143/day < 0.5/day
+        }
+      ],
+      shop: baseShop,
+      shopLocalToday: today
+    });
+    expect(slowInsight.conditions.some((c) => c.conditionType === 'SLOW_MOVING')).toBe(true);
+
+    const zeroStockInsight = evaluateProductIntelligence({
+      product: baseProd,
+      batches: [],
+      sales: [],
+      shop: baseShop,
+      shopLocalToday: today
+    });
+    expect(zeroStockInsight.sellableStock).toBe(0);
+    expect(zeroStockInsight.promoEligible).toBe(false);
+    expect(zeroStockInsight.conditions[0].conditionType).toBe('LOW_STOCK');
+    expect(zeroStockInsight.conditions[0].priority).toBe('CRITICAL');
+  });
 });

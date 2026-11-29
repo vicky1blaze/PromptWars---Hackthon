@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { loadEnv } from './config/env.js';
-import { createRepository } from './repositories/repositoryFactory.js';
+import { FirestoreRepository } from './repositories/firestoreRepository.js';
+import { InMemoryRepository } from './repositories/inMemoryRepository.js';
 import { ShopService } from './services/shopService.js';
+import { ProductService } from './services/productService.js';
+import { SalesService } from './services/salesService.js';
 import { GeminiClient } from './services/geminiClient.js';
 import { PromotionService } from './services/promotionService.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
@@ -15,11 +18,13 @@ import { attachRequestId, errorHandler, notFoundHandler } from './middleware/err
 import { AppError } from './utils/errors.js';
 
 /**
- * Builds the Express application with strict CORS, payload limits, and route handlers.
+ * Builds the Express application with strict CORS, security headers, payload limits, and routes.
  */
 export function createApp(options = {}) {
   const env = options.env || loadEnv();
-  const repository = options.repository || createRepository(env);
+  const repository =
+    options.repository ||
+    (env.storageMode === 'firestore' ? new FirestoreRepository(env) : new InMemoryRepository());
   const geminiClient =
     options.geminiClient ||
     new GeminiClient({
@@ -29,6 +34,9 @@ export function createApp(options = {}) {
     });
 
   const shopService = new ShopService(repository);
+  const onInventoryMutation = (shopId) => shopService.recalculateAlerts(shopId);
+  const productService = new ProductService(repository, onInventoryMutation);
+  const salesService = new SalesService(repository, onInventoryMutation);
   const promotionService = new PromotionService({ repository, geminiClient });
 
   const app = express();
@@ -36,7 +44,7 @@ export function createApp(options = {}) {
   app.disable('x-powered-by');
   app.use(attachRequestId);
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -45,7 +53,8 @@ export function createApp(options = {}) {
       'Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     );
-    if (env.nodeEnv === 'production') {
+    const isHttpsRequest = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    if (env.nodeEnv === 'production' && isHttpsRequest) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
     next();
@@ -80,11 +89,18 @@ export function createApp(options = {}) {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api', createHealthRouter({ env, repository }));
-  app.use('/api', createShopRouter({ shopService }));
+  app.use('/api', createShopRouter({ shopService, productService, salesService }));
   app.use('/api', createPromotionRouter({ promotionService }));
 
   if (options.registerRoutes) {
-    options.registerRoutes(app, { env, repository, shopService, promotionService });
+    options.registerRoutes(app, {
+      env,
+      repository,
+      shopService,
+      productService,
+      salesService,
+      promotionService
+    });
   }
 
   // Optional single-server static hosting for built frontend in production
@@ -97,7 +113,6 @@ export function createApp(options = {}) {
     });
   }
 
-  app.use('/api', notFoundHandler);
   app.use(notFoundHandler);
   app.use(errorHandler);
 
